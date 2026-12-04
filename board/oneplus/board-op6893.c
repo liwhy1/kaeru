@@ -169,6 +169,12 @@ static bool spoof_lock_state(void) {
 FASTBOOT_CMD_USAGE(bldr_spoof, "oem bldr_spoof", cmd_spoof_bootloader_lock, 1,
                    "oem bldr_spoof [on|off|status]");
 
+// Independent from the lock-state spoof: the warning screens can be hidden on
+// an unlocked device, or left visible while spoofing. Toggling bldr_spoof also
+// updates this setting.
+FASTBOOT_CMD_USAGE(suppress_warnings, "oem suppress_warnings", cmd_suppress_warnings, 1,
+                   "oem suppress_warnings [on|off|status]");
+
 static void cmd_reboot_emergency(const char* arg, void* data, unsigned sz) {
     (void)arg;
     (void)data;
@@ -203,15 +209,17 @@ void board_early_init(void) {
 
 void board_late_init(void) {
     fastboot_publish("recovery-key", is_recovery_key_enabled() ? "1" : "0");
+    fastboot_publish("suppress-warnings",
+                     is_boot_warnings_suppressed() ? "1" : "0");
 
-    bool spoofed = spoof_lock_state();
+    spoof_lock_state();
 
-    if (!spoofed)
+    if (!is_boot_warnings_suppressed())
         return;
 
     // On an unlocked bootloader these screens also introduce a five-second
-    // delay. Hide them only while the spoof is active; with the spoof off the
-    // stock warnings and their delay are left untouched.
+    // delay. This is a separate toggle from the lock-state spoof, so warnings
+    // can be hidden without spoofing and vice versa.
     if (expect16(ORANGE_WARNING_ADDRESS, 0xB508))
         FORCE_RETURN(ORANGE_WARNING_ADDRESS, 0);
 

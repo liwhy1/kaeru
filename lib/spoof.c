@@ -12,6 +12,17 @@ int is_spoofing_enabled(void) {
     return val && strcmp(val, "1") == 0;
 }
 
+// On devices that predate the separate boot-warning toggle, the warning
+// suppression used to be implied by the lock spoof. Keep that behaviour when
+// the new key has never been written, while still allowing an explicit "0" to
+// turn the warnings back on with the spoof enabled.
+int is_boot_warnings_suppressed(void) {
+    const char *val = get_env(KAERU_ENV_BOOT_WARNINGS);
+    if (!val)
+        return is_spoofing_enabled();
+    return strcmp(val, "1") == 0;
+}
+
 int get_lock_state(uint32_t *lock_state) {
     int spoofing = is_spoofing_enabled();
 #if KAERU_DEBUG
@@ -75,7 +86,11 @@ void cmd_spoof_bootloader_lock(const char *arg, void *data, unsigned sz) {
                 "Bootloader spoofing is already enabled." :
                 "Bootloader spoofing is already disabled.");
         }
+        // Keep the standalone boot-warning toggle in step with the spoof. The
+        // user can still change it independently afterwards.
+        set_env(KAERU_ENV_BOOT_WARNINGS, target ? "1" : "0");
         fastboot_publish("is-spoofing", target ? "1" : "0");
+        fastboot_publish("suppress-warnings", target ? "1" : "0");
         fastboot_okay("");
         return;
     }
@@ -102,4 +117,56 @@ void cmd_spoof_bootloader_lock(const char *arg, void *data, unsigned sz) {
     fastboot_info("  off    - Disable spoofing (reboot required)");
     fastboot_info("  status - Show current state");
     fastboot_fail("Usage: fastboot oem bldr_spoof <on|off|status>");
+}
+
+void cmd_suppress_warnings(const char *arg, void *data, unsigned sz) {
+    (void)data;
+    (void)sz;
+
+    int status = is_boot_warnings_suppressed();
+    const char *option = arg ? arg : "";
+    while (*option == ' ')
+        option++;
+    int target = -1;
+
+    if (!option[0])                  target = !status;
+    else if (!strcmp(option, "on"))  target = 1;
+    else if (!strcmp(option, "off")) target = 0;
+
+    if (target != -1) {
+        if (status != target) {
+            set_env(KAERU_ENV_BOOT_WARNINGS, target ? "1" : "0");
+            fastboot_info(target ?
+                "Boot warning suppression enabled." :
+                "Boot warning suppression disabled.");
+            fastboot_info("Reboot required.");
+        } else {
+            fastboot_info(target ?
+                "Boot warnings are already suppressed." :
+                "Boot warnings are already shown.");
+        }
+        fastboot_publish("suppress-warnings", target ? "1" : "0");
+        fastboot_okay("");
+        return;
+    }
+
+    if (!strcmp(option, "status")) {
+        fastboot_info(status ?
+            "Boot warnings are currently suppressed." :
+            "Boot warnings are currently shown.");
+        fastboot_okay("");
+        return;
+    }
+
+    fastboot_info("kaeru boot warning control");
+    fastboot_info("");
+    fastboot_info("When enabled, hides the bootloader unlock and dm-verity");
+    fastboot_info("warnings and skips their boot delay.");
+    fastboot_info("");
+    fastboot_info("Commands:");
+    fastboot_info("  (none) - Toggle the suppression");
+    fastboot_info("  on     - Hide the warnings (reboot required)");
+    fastboot_info("  off    - Show the warnings (reboot required)");
+    fastboot_info("  status - Show current state");
+    fastboot_fail("Usage: fastboot oem suppress_warnings <on|off|status>");
 }

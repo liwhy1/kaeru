@@ -11,8 +11,10 @@
 #include <lib/fastboot.h>
 
 int is_spoofing_enabled(void);
+int is_boot_warnings_suppressed(void);
 int get_lock_state(uint32_t *lock_state);
 int sec_usbdl_enabled(void);
 unsigned int seclib_sec_boot_enabled(unsigned int);
 unsigned get_unlocked_status(void);
 void cmd_spoof_bootloader_lock(const char *arg, void *data, unsigned sz);
+void cmd_suppress_warnings(const char *arg, void *data, unsigned sz);
