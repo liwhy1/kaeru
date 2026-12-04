@@ -1,1 +1,1 @@
-lib-$(CONFIG_ONEPLUS_OP6893) += oneplus/board-op6893.o
+lib-$(CONFIG_ONEPLUS_DENNIZ) += oneplus/board-denniz.o
