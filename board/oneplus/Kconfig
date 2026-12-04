@@ -1,4 +1,4 @@
-config ONEPLUS_OP6893
+config ONEPLUS_DENNIZ
     bool "Support OnePlus Nord 2"
     default n
     help
