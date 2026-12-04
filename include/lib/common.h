@@ -11,6 +11,7 @@
 #include <stdbool.h>
 
 #define KAERU_ENV_BLDR_SPOOF "kaeru_bootloader_spoof_status"
+#define KAERU_ENV_BOOT_WARNINGS "kaeru_boot_warnings"
 #define KAERU_ENV_RECOVERY_KEY "kaeru_recovery_key"
 #define KAERU_ENV_UART_ENABLE "kaeru_uart_enable"
 
