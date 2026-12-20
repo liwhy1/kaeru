@@ -22,6 +22,20 @@
 #define EARLY_RTC_CHECK_CALL_ADDRESS 0x48204732u
 #define RTC_RECOVERY_CHECK_ADDRESS 0x48220FD4u
 
+// Android's 'reboot bootloader' (adb or the power menu) asks for fastboot by
+// writing the AOSP boot command 'bootonce-bootloader' into misc. This LK does
+// not read that command: its own "boot to bootloader" request is a bit in a
+// PMIC RTC register, which the stock kernel sets. So a ROM that only writes
+// the command ends up in a normal boot.
+#define EARLY_FASTBOOT_CHECK_CALL_ADDRESS 0x48204712u
+#define RTC_FASTBOOT_CHECK_ADDRESS 0x48220FB0u
+
+#define PARTITION_READ_ADDRESS 0x482576B4u
+#define PARTITION_WRITE_ADDRESS 0x48257800u
+
+#define BCB_READ_SIZE 512u
+#define BCB_COMMAND_SIZE 32u
+
 #define SECCFG_GET_LOCK_STATE_ADDRESS 0x4827766Cu
 
 #define GET_VFY_POLICY_ADDRESS 0x4821ACB8u
@@ -80,6 +94,55 @@ static bool recovery_check_hook(void) {
         return false;
 
     return volume_up_pressed() && !volume_down_pressed();
+}
+
+static int misc_read(void* buf, size_t size) {
+    return (int)((long (*)(const char*, long long, void*, size_t))
+                 (PARTITION_READ_ADDRESS | 1))("misc", 0, buf, size);
+}
+
+static int misc_write(const void* buf, size_t size) {
+    return (int)((long (*)(const char*, long long, void*, size_t))
+                 (PARTITION_WRITE_ADDRESS | 1))("misc", 0, (void*)buf, size);
+}
+
+static bool bcb_requests_fastboot(const char* command) {
+    return misc_command_to_bootmode(command) == BOOTMODE_FASTBOOT;
+}
+
+// Replaces the early boot path's RTC fastboot check. A pending misc request is
+// answered exactly like the RTC bit, so the stock code does the rest.
+static bool fastboot_check_hook(void) {
+    if (((bool (*)(void))(RTC_FASTBOOT_CHECK_ADDRESS | 1))())
+        return true;
+
+    static char bcb[BCB_READ_SIZE] __attribute__((aligned(4)));
+
+    memset(bcb, 0, sizeof(bcb));
+    if (misc_read(bcb, sizeof(bcb)) < (int)BCB_READ_SIZE)
+        return false;
+
+    return bcb_requests_fastboot(bcb);
+}
+
+// LK never read the command, so nothing cleared it either. Consume it here,
+// before fastboot starts, or every later reboot would land in fastboot again.
+// Only the command field goes and the rest of the block is written back
+// unchanged. Sticky commands stay (see misc_command_is_sticky).
+static void consume_bootloader_request(void) {
+    static char bcb[BCB_READ_SIZE] __attribute__((aligned(4)));
+
+    memset(bcb, 0, sizeof(bcb));
+    if (misc_read(bcb, sizeof(bcb)) < (int)BCB_READ_SIZE)
+        return;
+
+    if (!bcb_requests_fastboot(bcb) || misc_command_is_sticky(bcb))
+        return;
+
+    memset(bcb, 0, BCB_COMMAND_SIZE);
+
+    if (misc_write(bcb, sizeof(bcb)) < (int)BCB_READ_SIZE)
+        printf("Failed to clear the bootloader command in misc\n");
 }
 
 static void install_veneer(uint32_t slot, void *target) {
@@ -205,9 +268,18 @@ void board_early_init(void) {
     if (expect_bl(EARLY_RTC_CHECK_CALL_ADDRESS, RTC_RECOVERY_CHECK_ADDRESS))
         PATCH_CALL(EARLY_RTC_CHECK_CALL_ADDRESS, (void *)recovery_check_hook,
                    TARGET_THUMB);
+
+    if (expect_bl(EARLY_FASTBOOT_CHECK_CALL_ADDRESS, RTC_FASTBOOT_CHECK_ADDRESS))
+        PATCH_CALL(EARLY_FASTBOOT_CHECK_CALL_ADDRESS, (void *)fastboot_check_hook,
+                   TARGET_THUMB);
 }
 
 void board_late_init(void) {
+    // A pending 'bootonce-bootloader' in misc is what selected fastboot mode;
+    // clear it now so the next reboot goes back to normal.
+    if (get_bootmode() == BOOTMODE_FASTBOOT)
+        consume_bootloader_request();
+
     fastboot_publish("recovery-key", is_recovery_key_enabled() ? "1" : "0");
     fastboot_publish("suppress-warnings",
                      is_boot_warnings_suppressed() ? "1" : "0");
